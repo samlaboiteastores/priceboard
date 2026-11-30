@@ -21,7 +21,78 @@ const SIG_DIVISIONS = [
   { v: 'demi', l: 'Demi-paire (1 panneau)' },
   { v: 'paire-c', l: '1 paire centrée (2 panneaux identiques)' },
   { v: 'paire-dc', l: '1 paire décentrée (panneaux non identiques)' },
+  { v: 'multi', l: 'Panneaux multiples (nombre et largeur de chaque panneau)' },
 ];
+
+// ── Division des panneaux — commun confectionné / au mètre (Sam 2026-11-30, comme Draperie Normandie) ──
+// Options : clé de division (sigDiv ou sigmDiv) ; sigPanGauche (paire décentrée) ; sigNbPan + sigPanneaux (multiples, de gauche à droite)
+function sigPanRepartir(o, larg) {
+  const nb = Math.max(2, Math.min(12, parseInt(o.sigNbPan, 10) || 3)), eq = larg > 0 ? Math.round(larg / nb * 8) / 8 : 0;
+  o.sigNbPan = nb; o.sigPanneaux = [];
+  for (let i = 0; i < nb; i++) o.sigPanneaux[i] = eq;
+  if (larg > 0) o.sigPanneaux[nb - 1] = Math.round((larg - eq * (nb - 1)) * 8) / 8;
+}
+// Largeurs des panneaux, de gauche à droite
+function sigPanLargeurs(o, div, larg) {
+  if (div === 'paire-c') return [larg / 2, larg / 2];
+  if (div === 'paire-dc') { const g = +o.sigPanGauche || 0; return g > 0 && g < larg ? [g, larg - g] : [larg / 2, larg / 2]; }
+  if (div === 'multi') { const p = (o.sigPanneaux || []).map(v => parseFloat(v) || 0).filter(v => v > 0); return p.length ? p : [larg]; }
+  return [larg];
+}
+function sigPanFmt(v) { let w = Math.floor(v + 1e-4), f = Math.round((v - w) * 8) / 8; if (f >= 1) { w++; f = 0; } const m = { 0.125: '1/8', 0.25: '1/4', 0.375: '3/8', 0.5: '1/2', 0.625: '5/8', 0.75: '3/4', 0.875: '7/8' }; return m[f] ? `${w} ${m[f]}"` : `${w}"`; }
+function sigPanTexte(o, div, larg) {
+  const lib = (SIG_DIVISIONS.find(d => d.v === div) || SIG_DIVISIONS[0]).l;
+  if (div === 'multi') { const p = sigPanLargeurs(o, div, larg); return p.length + ' panneaux — ' + p.map(sigPanFmt).join(' · ') + ' (de gauche à droite)'; }
+  if (div === 'paire-dc' && +o.sigPanGauche > 0 && +o.sigPanGauche < larg) { const p = sigPanLargeurs(o, div, larg); return lib + ' — G ' + sigPanFmt(p[0]) + ' · D ' + sigPanFmt(p[1]); }
+  return lib;
+}
+// Écart entre la somme des panneaux et la largeur (message d'erreur ou '')
+function sigPanEcart(o, div, larg) {
+  if (div !== 'multi') return '';
+  const sm = (o.sigPanneaux || []).reduce((a, v) => a + (parseFloat(v) || 0), 0), e = Math.round((larg - sm) * 1000) / 1000;
+  return Math.abs(e) > 0.13 ? `Total des panneaux ${sigPanFmt(sm)} ≠ largeur ${sigPanFmt(larg)} (écart ${e > 0 ? '+' : ''}${e}") — corrige les largeurs ou « Répartir également »` : '';
+}
+// HTML : menu « Panneaux » + cases selon la division. cle = 'sigDiv' ou 'sigmDiv' ; on = recalcul ; rebuild = reconstruire les options
+function sigPanHtml(o, cle, larg, on, rebuild) {
+  const st = 'background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:DM Mono,monospace;font-size:12px;padding:7px 10px;box-sizing:border-box;';
+  const div = o[cle] || 'demi';
+  let h = '<div style="padding:8px 20px 4px;"><label for="sig-div-sel" style="font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);display:block;margin-bottom:7px;">Panneaux</label>'
+    + '<select id="sig-div-sel" onchange="state.options.' + cle + '=this.value;' + rebuild + on + '" style="width:100%;' + st + 'padding:9px 12px;">'
+    + SIG_DIVISIONS.map(d => '<option value="' + d.v + '"' + (d.v === div ? ' selected' : '') + '>' + d.l + '</option>').join('') + '</select>';
+  const boite = 'margin-top:10px;padding:12px;background:rgba(91,155,213,0.06);border:1px solid rgba(91,155,213,0.2);border-radius:6px;';
+  if (div === 'paire-dc') {
+    h += '<div style="' + boite + '"><div style="font-size:12px;color:var(--blue);margin-bottom:8px;">Largeur totale : <strong>' + (larg ? sigPanFmt(larg) : '?') + '</strong> — largeur du panneau gauche :</div>'
+      + '<input type="number" min="0" step="0.125" id="sig-pan-gauche" value="' + (o.sigPanGauche || '') + '" placeholder="Pouces (ex. 40.5)" oninput="state.options.sigPanGauche=parseFloat(this.value)||0;' + on + '" style="width:100%;' + st + '">'
+      + '<div id="sig-pan-info" style="margin-top:6px;font-size:11px;color:var(--text-mid);">Le panneau droit = largeur totale − panneau gauche</div></div>';
+  }
+  if (div === 'multi') {
+    if (!Array.isArray(o.sigPanneaux) || !o.sigPanneaux.length || o.sigPanneaux.length !== (parseInt(o.sigNbPan, 10) || 3) || o.sigPanneaux.every(v => !v)) sigPanRepartir(o, larg);
+    const nb = o.sigNbPan;
+    h += '<div style="' + boite + '"><div style="font-size:12px;color:var(--blue);margin-bottom:8px;">Largeur totale : <strong>' + (larg ? sigPanFmt(larg) : '?') + '</strong><br><span style="font-size:11px;opacity:.8;">Nombre de panneaux, puis la largeur de chaque panneau de gauche à droite :</span></div>'
+      + '<div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;"><input type="number" min="2" max="12" step="1" id="sig-nb-pan" value="' + nb + '" onchange="state.options.sigNbPan=Math.max(2,Math.min(12,parseInt(this.value)||2));state.options.sigPanneaux=[];' + rebuild + on + '" style="width:80px;' + st + '">'
+      + '<span style="font-size:11px;color:var(--text-mid);">panneaux</span>'
+      + '<button type="button" onclick="sigPanRepartir(state.options,' + (larg || 0) + ');' + rebuild + on + '" style="margin-left:auto;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:11px;padding:7px 10px;cursor:pointer;">Répartir également</button></div>';
+    for (let i = 0; i < nb; i++) {
+      h += '<div style="display:flex;gap:6px;align-items:center;margin-bottom:5px;"><label for="sig-pan-' + (i + 1) + '" style="width:92px;font-size:11px;color:var(--text-mid);">Panneau ' + (i + 1) + (i === 0 ? ' (G)' : i === nb - 1 ? ' (D)' : '') + '</label>'
+        + '<input type="number" min="0" step="0.125" id="sig-pan-' + (i + 1) + '" value="' + (o.sigPanneaux[i] || '') + '" placeholder="Pouces" oninput="state.options.sigPanneaux[' + i + ']=parseFloat(this.value)||0;' + on + '" style="flex:1;' + st + '"></div>';
+    }
+    h += '<div id="sig-pan-info" style="margin-top:6px;font-size:11px;color:var(--text-mid);"></div></div>';
+  }
+  return h + '</div>';
+}
+// Ligne d'info sous les cases (mise à jour à chaque calcul, sans reconstruire les cases)
+function sigPanInfo(o, div, larg) {
+  const el = document.getElementById('sig-pan-info'); if (!el) return;
+  if (div === 'multi') {
+    const e = sigPanEcart(o, div, larg), sm = (o.sigPanneaux || []).reduce((a, v) => a + (parseFloat(v) || 0), 0);
+    el.style.color = e ? 'var(--red)' : 'var(--text-mid)';
+    el.textContent = e || `Total des panneaux : ${sigPanFmt(sm)} / ${sigPanFmt(larg)} ✔`;
+  } else if (div === 'paire-dc') {
+    const g = +o.sigPanGauche || 0;
+    el.style.color = g >= larg && g ? 'var(--red)' : 'var(--text-mid)';
+    el.textContent = g > 0 && g < larg ? `Panneau gauche : ${sigPanFmt(g)} · Panneau droit : ${sigPanFmt(larg - g)}` : g ? 'Le panneau gauche doit être plus petit que la largeur totale' : 'Le panneau droit = largeur totale − panneau gauche';
+  }
+}
 
 function sigEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function sigRailsAutres() { return Object.keys(NORM_RAILS).filter(k => /^SIG_/.test(k) && !/^SIG_K_/.test(k)); }
@@ -136,12 +207,12 @@ function sigHorsGrille(nom, st, larg, haut) {
 }
 
 // ── Options (étape 3) ───────────────────────────────────
-function sigOptions() {
+function sigOptions(larg) {
   const a = state.sig, o = state.options, p = SIG_GRILLES[a.t];
   const on = 'calculatePriceSigGrille();';
   let h = '';
   if (a.st === 'W200') { if (!SIG_PLIS.includes(o.sigPli)) o.sigPli = SIG_PLIS[0]; h += sigSelect('sig-pli', 'Type de pli (même prix que plis français)', SIG_PLIS.map(x => ({ v: x, l: x })), o.sigPli, "state.options.sigPli=this.value;" + on); }
-  h += sigSelect('sig-div', 'Panneaux', SIG_DIVISIONS, o.sigDiv || 'demi', "state.options.sigDiv=this.value;" + on);
+  h += sigPanHtml(o, 'sigDiv', larg, on, 'state._sigOptCle=null;');
   h += '<div style="padding:6px 20px;"><label style="display:flex;gap:8px;align-items:center;font-size:12px;cursor:pointer;"><input type="checkbox" id="sig-tete6"' + (o.sigTete6 ? ' checked' : '') + ' onchange="state.options.sigTete6=this.checked;' + on + '"> Tête 6 po (+10 %) <span style="color:var(--text-dim)">— standard : tête 4 po</span></label></div>';
   if (p.type === 'opaque') h += sigSelect('sig-doub', 'Doublure', SIG_DOUBLURES.map(d => ({ v: d.v, l: d.l })), o.sigDoub || '', "state.options.sigDoub=this.value;" + on);
   else h += '<div style="padding:6px 20px;"><label style="display:flex;gap:8px;align-items:center;font-size:12px;cursor:pointer;"><input type="checkbox" id="sig-plomb"' + (o.sigPlomb ? ' checked' : '') + ' onchange="state.options.sigPlomb=this.checked;' + on + '"> Bas plombé <span style="color:var(--text-dim)">— change la hauteur maximale</span></label></div>';
@@ -161,10 +232,12 @@ function calculatePriceSigGrille() {
   const haut = (parseFloat(document.getElementById('inp-haut').value) || 0) + (parseFloat(document.getElementById('frac-haut').value) || 0);
   if (!larg || !haut) { resetResult(); return; }
   show('card-options');
-  const cle = [a.t, a.st, state.options.sigmRail, state.options.sigmPose].join('|');
+  const cle = [a.t, a.st, state.options.sigmRail, state.options.sigmPose, state.options.sigDiv, larg].join('|');
   if (a.st === 'W200' && !state.options.sigPli) state.options.sigPli = SIG_PLIS[0];
-  if (state._sigOptCle !== cle || !document.getElementById('sig-qte')) { sigOptions(); state._sigOptCle = cle; }
+  if (state._sigOptCle !== cle || !document.getElementById('sig-qte')) { sigOptions(larg); state._sigOptCle = cle; }
   const o = state.options;
+  const divV = o.sigDiv || 'demi';
+  sigPanInfo(o, divV, larg);
   const alertEl = document.getElementById('alert-dim'), noteEl = document.getElementById('note-dim');
   let r = sigPrixBase(g, p.type, larg, haut, !!o.sigPlomb), hors = null;
   if (r.err && p.type === 'voile' && larg > g.L[g.L.length - 1]) {
@@ -172,8 +245,10 @@ function calculatePriceSigGrille() {
     if (hors.err) r = { err: hors.err };
     else r = { v: Math.round(hors.total * 100) / 100, L: larg, H: null };
   }
+  const ecartPan = sigPanEcart(o, divV, larg);
+  if (!r.err && ecartPan) r = { err: ecartPan, pan: true };
   if (r.err) {
-    alertEl.textContent = '⚠ ' + r.err + ' — liste Signature p. ' + g.page;
+    alertEl.textContent = '⚠ ' + r.err + (r.pan ? '' : ' — liste Signature p. ' + g.page);
     alertEl.classList.add('show'); noteEl.classList.remove('show'); resetResult(); state.lastResult = null; return;
   }
   alertEl.classList.remove('show');
@@ -201,7 +276,7 @@ function calculatePriceSigGrille() {
   const vente = Math.round(cout * multi * 100) / 100;
   const marge = vente > 0 ? Math.round((vente - cout) / vente * 1000) / 10 : 0;
 
-  const div = (SIG_DIVISIONS.find(d => d.v === (o.sigDiv || 'demi')) || SIG_DIVISIONS[0]).l;
+  const div = sigPanTexte(o, divV, larg);
   const fmtPo = v => { let w = Math.floor(v + 1e-4), f = Math.round((v - w) * 8) / 8; if (f >= 1) { w++; f = 0; } const m = { 0.125: '1/8', 0.25: '1/4', 0.375: '3/8', 0.5: '1/2', 0.625: '5/8', 0.75: '3/4', 0.875: '7/8' }; return m[f] ? `${w} ${m[f]}"` : `${w}"`; };
   const resume = [
     'Fournisseur : Signature Textiles',

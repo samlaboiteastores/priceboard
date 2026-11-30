@@ -40,6 +40,31 @@ function texte(g, x, y, t, o) {
 
 // Feuille DA : zone de dessin + notes + cartouche
 let NOTES_EXTRA = [];   // notes du relevé (mesure finale, division, cadrage…) ajoutées à chaque dessin
+let INSTALL = '';       // type d'installation du type (lecture de plan) : écrit GROS en haut du DA, l'architecte y appose son sceau
+// Types d'installation (Sam, 2026-10-28) — ⚠️ même liste que lbas_claude/models/lbas_type_installation.py
+const INSTALLATIONS = [
+  ['int_cadre', "Intérieur du cadre — fixé en haut de l'ouverture", 'Stores'],
+  ['int_cadre_cotes', "Intérieur du cadre — fixé sur les côtés de l'ouverture", 'Stores'],
+  ['ext_mur', "Extérieur du cadre — au mur, au-dessus de l'ouverture", 'Stores'],
+  ['ext_moulure', 'Extérieur du cadre — sur la moulure / le cadrage de la fenêtre', 'Stores'],
+  ['meneau_face', 'Sur le meneau — fixé sur la face du meneau (mur-rideau)', 'Stores'],
+  ['entre_meneaux', 'Entre les meneaux — intérieur du meneau (mur-rideau)', 'Stores'],
+  ['plafond_gypse', 'Au plafond — sur gypse', 'Stores'],
+  ['plafond_suspendu', 'Au plafond suspendu — tuiles / T-bar (renfort requis)', 'Stores'],
+  ['plafond_pochette', 'Encastré au plafond — pochette / caisson', 'Stores'],
+  ['structure', 'Sur structure apparente — acier, béton ou bois', 'Stores'],
+  ['rail_plafond_gypse', 'Rail au plafond — sur gypse', 'Rideaux'],
+  ['rail_plafond_suspendu', 'Rail au plafond suspendu — T-bar (renfort requis)', 'Rideaux'],
+  ['rail_encastre', 'Rail encastré au plafond — pochette', 'Rideaux'],
+  ['rail_mur', 'Rail au mur — supports muraux', 'Rideaux'],
+  ['rail_suspendu', 'Rail suspendu — tiges ou câbles', 'Rideaux'],
+  ['autre', 'Autre — à préciser', 'Autre']
+];
+function libelleInstallation(t) {
+  const x = INSTALLATIONS.find(i => i[0] === (t && t.installation)); if (!x) return '';
+  const n = String(t.installation_note || '').trim();
+  return x[0] === 'autre' ? (n ? 'Autre — ' + n : x[1]) : (n ? x[1] + ' (' + n + ')' : x[1]);
+}
 let DETAILS = [];       // tout ce qui a été choisi au price board (« Entête : Cassette carrée », « Base : … »)
 const CALC = '\u200b'; // marque une note calculée par le dessin (panneaux, empilement…) : gardée en plus des choix du board
 // Descriptif du board ou de la ligne → une note par choix
@@ -63,6 +88,16 @@ function feuille(svg, W, H, info, notes) {
     el('rect', { x: 14, y: 14, width: 104, height: 34, rx: 5, fill: TEAL }, svg);
     texte(svg, 66, 37, 'QTÉ ' + info.qte, { anchor: 'middle', size: 17, bold: true, fill: '#fff' });
     if (info.reperes) String(info.reperes).split('\n').slice(0, 3).forEach((l, i) => texte(svg, 16, 62 + i * 12, l.length > 70 ? l.slice(0, 69) + '…' : l, { size: 9, fill: GRIS, mono: true }));
+  }
+  // Type d'installation : en gros, en haut, à côté de la quantité (ce que l'architecte approuve)
+  let haut = 14;
+  if (INSTALL) {
+    const x0 = info && info.qte ? 126 : 14, wI = W - 196 - x0 - 10;
+    el('rect', { x: x0, y: 14, width: wI, height: 34, rx: 5, fill: '#fdecea', stroke: ROUGE, 'stroke-width': 1.6 }, svg);
+    texte(svg, x0 + 10, 27, "TYPE D'INSTALLATION", { size: 8, bold: true, fill: ROUGE });
+    const tI = String(INSTALL), maxI = Math.floor((wI - 20) / 7.4);
+    texte(svg, x0 + 10, 43, tI.length > maxI ? tI.slice(0, maxI - 1) + '…' : tI, { size: 12.5, bold: true, fill: NOIR });
+    haut = 56;
   }
   // Cartouche (bas)
   const cy = H - 74;
@@ -93,7 +128,7 @@ function feuille(svg, W, H, info, notes) {
     couper(n, max).forEach(l => { if (y < cy - 6) texte(svg, nx + 10, y, l, { size: taille, fill: n.startsWith('⚠') ? ROUGE : NOIR }); y += pas; });
     y += ecart;
   });
-  return { x: 14, y: 14, w: nx - 28, h: cy - 28 };   // zone de dessin
+  return { x: 14, y: haut, w: nx - 28, h: cy - 14 - haut };   // zone de dessin (sous le bandeau d'installation)
 }
 
 // Mise à l'échelle d'un objet en pouces dans la zone de dessin
@@ -278,33 +313,58 @@ function dessinRideau(svg, p) {
 // ───────────── 4. RIDEAU MÉDICAL (Meditrack + filet) ─────────────
 function dessinMedical(svg, p) {
   const W = 760, H = 560; svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = '';
-  const dev = p.forme === 'En L' ? p.a + p.b : p.forme === 'En U' ? p.a + 2 * p.b : p.a;
+  // 2026-11-06 : rideau tracé sur le plan = rail réel (segments + angles) ; un rideau continu sur toute la longueur
+  const S = (p.segs || []).filter(x => x > 0), traces = S.length > 0;
+  const dev = traces ? S.reduce((u, v) => u + v, 0) : p.forme === 'En L' ? p.a + p.b : p.forme === 'En U' ? p.a + 2 * p.b : p.a;
   const largRideau = dev * 1.1;
   const notes = [
-    `Rail Meditrack ${p.forme} : ${fr(p.a)}${p.forme !== 'Droit' ? ' × ' + fr(p.b) : ''}`,
+    p.trace && traces ? `Rail : ${S.map(fr).join(' + ')}${S.length > 1 ? ' = ' + fr(dev) : ''}${(p.angles || []).length ? ' · ' + p.angles.map(x => x + '°').join(', ') : ''} (rideau continu)` : `Longueur du rideau : ${fr(dev)} (rideau continu)`,
     CALC + `Développé ≈ ${fr(dev)} · rideau ≈ ${fr(largRideau)} (+10 %)`,
-    `Filet ${fr(p.filet)} en haut (exigence incendie : gicleurs)`,
-    `Tissu : ${p.tissu} · ${fr(p.hTissu)}`,
-    `Espace au sol : ${fr(p.sol)}`,
+    p.filet > 0 ? `Filet ${fr(p.filet)} en haut (exigence incendie : gicleurs)` : 'Sans filet (tissu pleine hauteur)',
+    `Tissu : ${p.tissu} · ${fr(p.hTissu)} fini`,
+    p.sol > 0 ? `Espace au sol : ${fr(p.sol)}` : 'Sans espace au sol',
+    ...(p.tiges ? [`Tiges de suspension : ${fr(p.tiges)}`] : []),
+    ...(!p.tiges && p.rail === 3.25 ? [`Rail Meditrack + chariot : ${fr(p.rail)} (déduit)`] : []),
     CALC + `Plafond à ${fr(p.plafond)} · ${Math.ceil(dev / 6)} chariots env.`,
-    p.plafond - p.filet - p.hTissu - p.sol - 2 !== 0 ? `⚠ Écart de ${fr(p.plafond - p.filet - p.hTissu - p.sol - 2)} à corriger (plafond ≠ total)` : 'Hauteurs : total = plafond ✔'
+    p.plafond - p.filet - p.hTissu - p.sol - (p.rail != null ? p.rail : 2) !== 0 ? `⚠ Écart de ${fr(p.plafond - p.filet - p.hTissu - p.sol - (p.rail != null ? p.rail : 2))} à corriger (plafond ≠ total)` : 'Hauteurs : total = plafond ✔'
   ];
   const z = feuille(svg, W, H, p.info || { projet: 'CISSS Laurentides\nUrgence — civière 7', produit: 'Rideau médical\nSignature / Meditrack', no: 'S01270-L5\nRév. 0' }, notes);
   const g = el('g', {}, svg);
   // Vue de dessus (en haut à gauche)
   const vW = z.w * 0.42, vH = (z.h - 30) * 0.95;
-  texte(g, z.x + 8, z.y + 12, 'VUE DE DESSUS — RAIL', { size: 9, bold: true, fill: GRIS });
-  const sTop = Math.min((vW - 70) / Math.max(p.a, p.b), (vH - 90) / Math.max(p.a, p.b));
-  const ox = z.x + 40, oy = z.y + 50;
-  let d = '';
-  if (p.forme === 'Droit') d = `M${ox},${oy} h${p.a * sTop}`;
-  else if (p.forme === 'En L') d = `M${ox},${oy + p.b * sTop} V${oy + 10} q0,-10 10,-10 H${ox + p.a * sTop}`;
-  else d = `M${ox},${oy + p.b * sTop} V${oy + 10} q0,-10 10,-10 H${ox + p.a * sTop - 10} q10,0 10,10 V${oy + p.b * sTop}`;
-  el('rect', { x: ox + 12, y: oy + 14, width: p.a * sTop * 0.6, height: Math.max(20, (p.forme === 'Droit' ? 0.4 * p.a : p.b) * sTop * 0.7), fill: '#eef2f2', stroke: GRIS, 'stroke-dasharray': '3 3' }, g);
-  texte(g, ox + 12 + p.a * sTop * 0.3, oy + 32, 'civière', { anchor: 'middle', size: 9, fill: GRIS });
-  el('path', { d, fill: 'none', stroke: NOIR, 'stroke-width': 3 }, g);
-  coteH(g, ox, ox + p.a * sTop, oy - 14, fr(p.a));
-  if (p.forme !== 'Droit') coteV(g, ox - 18, oy, oy + p.b * sTop, fr(p.b));
+  texte(g, z.x + 8, z.y + 30, p.trace && traces ? 'VUE DE DESSUS — RAIL' : 'VUE DE FACE — RIDEAU', { size: 9, bold: true, fill: GRIS });
+  if (p.trace && traces) {
+    let pts = [{ x: 0, y: 0 }];
+    if (p.dirs && p.dirs.length === S.length) S.forEach((l, k) => { const q = pts[pts.length - 1]; pts.push({ x: q.x + Math.cos(p.dirs[k]) * l, y: q.y + Math.sin(p.dirs[k]) * l }); });
+    else { let dir = 0; S.forEach(l => { const q = pts[pts.length - 1]; pts.push({ x: q.x + Math.cos(dir) * l, y: q.y + Math.sin(dir) * l }); dir += Math.PI / 2; }); }
+    const xs = pts.map(q => q.x), ys = pts.map(q => q.y), mnX = Math.min(...xs), mnY = Math.min(...ys);
+    const w0 = Math.max(...xs) - mnX || 1, h0 = Math.max(...ys) - mnY || 1;
+    const bx = z.x + 30, by = z.y + 56, bw = vW - 60, bh = vH - 96, sc = Math.min(bw / w0, bh / h0, 6);
+    const ox2 = bx + (bw - w0 * sc) / 2 - mnX * sc, oy2 = by + (bh - h0 * sc) / 2 - mnY * sc;
+    const P = pts.map(q => ({ x: ox2 + q.x * sc, y: oy2 + q.y * sc }));
+    el('polyline', { points: P.map(q => q.x + ',' + q.y).join(' '), fill: 'none', stroke: NOIR, 'stroke-width': 3, 'stroke-linejoin': 'round' }, g);
+    P.forEach(q => el('circle', { cx: q.x, cy: q.y, r: 3, fill: '#fff', stroke: NOIR, 'stroke-width': 1.2 }, g));
+    S.forEach((l, k) => { const u = P[k], v = P[k + 1], mx = (u.x + v.x) / 2, my = (u.y + v.y) / 2, nx = -(v.y - u.y), ny = v.x - u.x, nl = Math.hypot(nx, ny) || 1;
+      texte(g, mx + nx / nl * 14, my + ny / nl * 14 + 4, fr(l), { anchor: 'middle', size: 10, fill: BLEU, mono: true }); });
+    (p.angles || []).forEach((deg, k) => { const q = P[k + 1]; if (!q) return; el('circle', { cx: q.x + 16, cy: q.y - 14, r: 12, fill: '#fff', stroke: TEAL, 'stroke-width': 1.3 }, g); texte(g, q.x + 16, q.y - 10.5, deg + '°', { anchor: 'middle', size: 9, bold: true, fill: TEAL, mono: true }); });
+    texte(g, z.x + vW / 2, z.y + vH - 6, 'Rideau continu : ' + fr(dev) + ' de rail', { anchor: 'middle', size: 9, fill: GRIS });
+  } else {
+    // 2026-11-06 (Sam) : rideau posé en point = son rail est dessiné sur SA page ; ici, le rideau seul, vu de face
+    const bx = z.x + 30, by = z.y + 60, bw = vW - 60, bh = vH - 130;
+    const sc = Math.min(bw / Math.max(dev, 1), bh / Math.max(p.plafond, 1));
+    const fw = dev * sc, x1 = bx + (bw - fw) / 2, yP = by, hR = (p.rail != null ? p.rail : 2) * sc;
+    el('line', { x1: x1 - 12, y1: yP, x2: x1 + fw + 12, y2: yP, stroke: NOIR, 'stroke-width': 1.5 }, g);
+    texte(g, x1 - 12, yP - 4, 'PLAFOND', { size: 7, fill: GRIS });
+    let yy = yP + hR;
+    if (p.filet > 0) { el('rect', { x: x1, y: yy, width: fw, height: p.filet * sc, fill: 'url(#filet)', stroke: GRIS, 'stroke-width': 0.8 }, g); yy += p.filet * sc; }
+    el('rect', { x: x1, y: yy, width: fw, height: p.hTissu * sc, fill: 'rgba(29,111,163,0.12)', stroke: BLEU, 'stroke-width': 1 }, g);
+    for (let x = x1 + 8; x < x1 + fw; x += 10) el('line', { x1: x, y1: yy + 2, x2: x, y2: yy + p.hTissu * sc - 2, stroke: 'rgba(29,111,163,0.25)' }, g);
+    const ys = yP + p.plafond * sc;
+    el('line', { x1: x1 - 12, y1: ys, x2: x1 + fw + 12, y2: ys, stroke: NOIR, 'stroke-width': 1.5 }, g);
+    texte(g, x1 - 12, ys + 10, 'SOL', { size: 7, fill: GRIS });
+    coteH(g, x1, x1 + fw, ys + 24, fr(dev));
+    texte(g, x1 + fw / 2, ys + 46, 'Longueur du rideau (continu)', { anchor: 'middle', size: 9, fill: GRIS });
+  }
 
   // Élévation (à droite)
   const ex = z.x + vW + 30, ew = z.w - vW - 40;
@@ -314,12 +374,17 @@ function dessinMedical(svg, p) {
   const x0 = ex + 40;
   el('line', { x1: x0 - 20, y1: y0, x2: x0 + ws + 20, y2: y0, stroke: NOIR, 'stroke-width': 2 }, g);
   texte(g, x0 - 20, y0 - 5, 'PLAFOND', { size: 8, fill: GRIS });
-  el('rect', { x: x0, y: y0 + 1, width: ws, height: 2 * s, fill: '#5d6b6d' }, g);
-  let y = y0 + 2 * s;
-  el('rect', { x: x0, y, width: ws, height: p.filet * s, fill: 'url(#filet)', stroke: GRIS, 'stroke-width': 0.8 }, g);
-  texte(g, x0 + ws / 2, y + p.filet * s / 2 + 3, 'FILET', { anchor: 'middle', size: 9, bold: true, fill: '#55656a' });
-  coteV(g, x0 + ws + 26, y, y + p.filet * s, fr(p.filet));
-  y += p.filet * s;
+  const hRail = p.rail != null ? p.rail : 2;
+  if (p.tiges) { for (let x = x0 + 10; x < x0 + ws; x += Math.max(24, ws / 4)) el('line', { x1: x, y1: y0, x2: x, y2: y0 + hRail * s, stroke: '#5d6b6d', 'stroke-width': 1.2 }, g);
+    el('rect', { x: x0, y: y0 + hRail * s - 3, width: ws, height: 3, fill: '#5d6b6d' }, g); coteV(g, x0 + ws + 26, y0, y0 + hRail * s, fr(p.tiges)); }
+  else { el('rect', { x: x0, y: y0 + 1, width: ws, height: Math.max(hRail, 1.5) * s, fill: '#5d6b6d' }, g); if (hRail > 2) { coteV(g, x0 + ws + 26, y0, y0 + hRail * s, fr(hRail)); texte(g, x0 + ws + 44, y0 + hRail * s / 2 + 3, 'rail', { size: 7, fill: GRIS }); } }
+  let y = y0 + hRail * s;
+  if (p.filet > 0) {
+    el('rect', { x: x0, y, width: ws, height: p.filet * s, fill: 'url(#filet)', stroke: GRIS, 'stroke-width': 0.8 }, g);
+    texte(g, x0 + ws / 2, y + p.filet * s / 2 + 3, 'FILET', { anchor: 'middle', size: 9, bold: true, fill: '#55656a' });
+    coteV(g, x0 + ws + 26, y, y + p.filet * s, fr(p.filet));
+    y += p.filet * s;
+  }
   el('rect', { x: x0, y, width: ws, height: p.hTissu * s, fill: 'rgba(29,111,163,0.12)', stroke: BLEU, 'stroke-width': 1 }, g);
   for (let x = x0 + 12; x < x0 + ws; x += 14) el('line', { x1: x, y1: y + 2, x2: x, y2: y + p.hTissu * s - 2, stroke: 'rgba(29,111,163,0.25)' }, g);
   texte(g, x0 + ws / 2, y + p.hTissu * s / 2, 'TISSU', { anchor: 'middle', size: 10, bold: true, fill: BLEU });
@@ -328,7 +393,7 @@ function dessinMedical(svg, p) {
   const ysol = y0 + p.plafond * s;
   el('line', { x1: x0 - 20, y1: ysol, x2: x0 + ws + 20, y2: ysol, stroke: NOIR, 'stroke-width': 2 }, g);
   texte(g, x0 - 20, ysol + 12, 'SOL', { size: 8, fill: GRIS });
-  coteV(g, x0 + ws + 26, y, ysol, fr(p.sol));
+  if (p.sol > 0) coteV(g, x0 + ws + 26, y, ysol, fr(p.sol));
   coteV(g, x0 - 26, y0, ysol, fr(p.plafond));
 }
 
@@ -407,7 +472,7 @@ function famille(o) {
   const c = o.config || {}, st = c.state || {};
   const f = c.fournisseur || st.fournisseur, ty = c.type || st.type;
   if (f === 'pd' || o.cat === 'persienne') return 'persienne';
-  if (f === 'vtx' || o.cat === 'medical') return 'medical';
+  if (f === 'vtx' || o.cat === 'medical' || ((c.ctrls || {})['sel-type'] || {}).v === 'sig-medical') return 'medical';
   if (o.cat === 'rail') return 'rail';
   if (/^(norm-rideau|sig-)/.test(ty || '') || o.cat === 'rideau') return 'rideau';
   if (o.cat === 'moteur' || o.cat === 'accessoire') return 'compte';
@@ -428,20 +493,47 @@ function parametres(o) {
       barre: op.peBarre === 'oui', hBarre: parseFloat(String(op.peBarreHauteur || '').replace(',', '.')) || haut / 2, lamelle: parseFloat(String(modele).replace('½', '.5').match(/(\d+(\.\d+)?)\s*"/) ? String(modele).replace('½', '.5').match(/(\d+(\.\d+)?)\s*"/)[1] : 2.5) || 2.5 } };
   }
   if (fam === 'rideau') {
-    const fin = String(op.normFinition || ''), rf = fin.match(/^rf(\d+)/);
-    const _ret = parseFloat(op.normRetour) || 0, _tot = larg + 2 * _ret;
-    const panneaux = op.normDivision === 'multi' ? (op.normPanneaux || []).map(v => parseFloat(v) || 0).filter(v => v > 0)
-      : op.normDivision === 'paire-dc' && +op.normPanneauGauche > 0 ? [+op.normPanneauGauche, _tot - op.normPanneauGauche] : null;
-    return { fam, p: { info, larg, haut, panneaux, multi: op.normDivision === 'multi', ouverture: op.normDivision === 'multi' ? (op.normPanneaux || []).length + ' panneaux' : /^paire/.test(op.normDivision || '') ? 'Paire' : 'Simple', confection: rf ? `Ripple Fold ${rf[1]} %` : (lisible(fin) || 'Confection'),
-      tissu: [modele, st.normCollection].filter(Boolean).join(' · ') || produit || '—', rail: lisible(op.normRailSys) || '—', fixation: op.normMoto && op.normMoto.montage === 'mur' ? 'au mur' : 'au plafond',
+    // Division des panneaux : Draperie Normandie (normDivision) et Signature Textiles (sigDiv au confectionné, sigmDiv au mètre) — 2026-11-30
+    const _ty = c.type || st.type, _sig = _ty === 'sig-grille' || _ty === 'sig-metre';
+    const _div = _sig ? ((_ty === 'sig-grille' ? op.sigDiv : op.sigmDiv) || 'demi') : (op.normDivision || 'simple');
+    const _ret = _sig ? 0 : (parseFloat(op.normRetour) || 0), _tot = larg + 2 * _ret;
+    const _pans = _sig ? op.sigPanneaux : op.normPanneaux, _pg = _sig ? +op.sigPanGauche : +op.normPanneauGauche;
+    const panneaux = _div === 'multi' ? (_pans || []).map(v => parseFloat(v) || 0).filter(v => v > 0)
+      : _div === 'paire-dc' && _pg > 0 && _pg < _tot ? [_pg, _tot - _pg] : null;
+    const _sst = (st.sig || {}).st;
+    const fin = String(op.normFinition || (_ty === 'sig-grille' ? (_sst === 'RF120' ? 'rf120' : _sst === 'RF100' ? 'rf100' : _sst === 'W200' ? (op.sigPli || 'plis') : '') : _ty === 'sig-metre' ? (op.sigmFin || '') : '')), rf = fin.match(/^rf(\d+)/);
+    return { fam, p: { info, larg, haut, panneaux, multi: _div === 'multi', ouverture: _div === 'multi' ? (panneaux || []).length + ' panneaux' : /^paire/.test(_div) ? 'Paire' : 'Simple', confection: rf ? `Ripple Fold ${rf[1]} %` : (lisible(fin) || 'Confection'),
+      tissu: [modele, st.normCollection].filter(Boolean).join(' · ') || produit || '—', rail: lisible(op.normRailSys || op.sigmRail) || '—', fixation: op.normMoto && op.normMoto.montage === 'mur' ? 'au mur' : 'au plafond',
       sol: 0.5, retour: parseFloat(op.normRetour) || 0, stackPct: 20, ...courbesDe(op, o) } };
   }
   if (fam === 'medical') {
     const segs = (o.segments || []).filter(s => s > 0);
     const forme = segs.length >= 3 ? 'En U' : segs.length === 2 ? 'En L' : (op.vtxAngleType && op.vtxAngleType !== 'non' ? (/u/i.test(op.vtxAngleType) ? 'En U' : 'En L') : 'Droit');
     const a = segs.length >= 3 ? segs[1] : segs[0] || larg || 60, b = segs.length >= 3 ? Math.max(segs[0], segs[2]) : segs[1] || (forme === 'Droit' ? 0 : a / 2);
-    const filet = op.vtxFilet === false ? 0 : 20, hTissu = haut || 72, sol = 12;
-    return { fam, p: { info, forme, a, b, filet, hTissu, sol, plafond: filet + hTissu + sol + 2, tissu: lisible(op.vtxTissu) || produit || '—' } };
+    // 2026-11-06 : options du type (lecture de plan) — filet oui/non + hauteur, espace au sol, plafond
+    // 2026-11-06 : produit choisi au price board → ses options (filet 24", espace plancher 12", tiges, hauteur totale)
+    const m = o.med || {}, pb = !!(c.state && (st.fournisseur === 'vtx' || 'vtxFilet' in op || 'vtxSol' in op));
+    // 2026-11-06 : séparateur médical Signature au price board (même calcul que sig_metre.js) :
+    // tissu fini = hauteur − sol − filet − 3 1/4" (rail Meditrack 3/4" + chariot 2 1/2")
+    const sigm = !!(c.state && ((c.type || st.type) === 'sig-metre' || ((c.ctrls || {})['sel-type'] || {}).v === 'sig-medical') && ('sigmFilet' in op || 'sigmSol' in op));
+    if (sigm && !Object.keys(m).length) {
+      const hTot = +haut || +st.haut || 0, filet = parseFloat(op.sigmFilet) || 0, sol = +op.sigmSol || 0;
+      const rail = op.sigmRail === 'medi' ? 3.25 : 0;
+      const hTissu = hTot ? Math.max(1, hTot - sol - filet - rail) : 72;
+      const segs2 = (o.segments || []).filter(x => x > 0), a2 = segs2.length ? a : (+st.larg || a);
+      return { fam, p: { info, forme, a: a2, b, filet, hTissu, sol, rail, plafond: hTot || (rail + filet + hTissu + sol), tissu: produit || '—', segs, dirs: o.dirs, angles: o.angles || [], trace: !!o.trace } };
+    }
+    if (pb && !Object.keys(m).length) {
+      const tiges = op.vtxInstall === 'tiges' ? (+op.vtxTigeLen || 0) : 0;
+      const filet = op.vtxFilet ? 24 : 0, sol = op.vtxSol ? 12 : 0, hTot = +haut || +st.haut || 0;
+      const hTissu = hTot ? Math.max(1, hTot - tiges - filet - sol) : 72;
+      return { fam, p: { info, forme, a, b, filet, hTissu, sol, rail: tiges, plafond: hTot || (tiges + filet + hTissu + sol), tiges, tissu: lisible(op.vtxTissu) || produit || '—', segs, dirs: o.dirs, angles: o.angles || [], trace: !!o.trace } };
+    }
+    const filet = m.filet === false ? 0 : (m.filet === true ? (+m.hFilet || 20) : (op.vtxFilet === false ? 0 : 20));
+    const sol = m.sol != null && m.sol !== '' ? +m.sol : 12;
+    let hTissu = haut || 72, plafond = filet + hTissu + sol + 2;
+    if (+m.plafond > 0) { plafond = +m.plafond; hTissu = Math.max(1, plafond - filet - sol - 2); }
+    return { fam, p: { info, forme, a, b, filet, hTissu, sol, rail: 2, plafond, tissu: lisible(op.vtxTissu) || produit || '—', segs, dirs: o.dirs, angles: o.angles || [], trace: !!o.trace } };
   }
   if (fam === 'rail') return { fam, p: { info, produit, segments: o.segments || [larg], angles: o.angles || [], dirs: o.dirs } };
   if (fam === 'store') {
@@ -457,6 +549,7 @@ function parametres(o) {
 function dessiner(svg, o) {
   const r = parametres(o);
   NOTES_EXTRA = r.fam === 'cadre' || r.fam === 'compte' ? [] : (o.notes || []);
+  INSTALL = o.installation || '';
   DETAILS = Array.isArray(o.details) ? detailsDe(o.details.join(' | ')) : detailsDe(o.details);
   try {
     if (r.fam === 'persienne') dessinPersienne(svg, r.p);
@@ -486,25 +579,30 @@ function anglesPts(pts) {
 function entreeTag(D, t, tag, o) {
   o = o || {};
   const fin = (!o.plan && tag.fin) || {};
-  const larg = fin.l != null ? fin.l : mesurePlan(t, tag, 'larg'), haut = fin.h != null ? fin.h : mesurePlan(t, tag, 'haut');
+  const lin = t.cat === 'medical' || t.cat === 'rail';   // 2026-11-06 : longueur (et hauteur au médical) tapées pour ces types
+  const larg = lin ? null : (fin.l != null ? fin.l : mesurePlan(t, tag, 'larg'));
+  const haut = lin ? (t.cat === 'medical' ? mesurePlan(t, tag, 'hlin') : null) : (fin.h != null ? fin.h : mesurePlan(t, tag, 'haut'));
   let segments = [], dirs = [], angles = [];
   if (tag.poly && tag.poly.length > 1) {
     const e = (D.echelles || {})[tag.page] || 0, P = tag.poly;
     for (let i = 1; i < P.length; i++) { segments.push(Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y) * e); dirs.push(Math.atan2(P[i].y - P[i - 1].y, P[i].x - P[i - 1].x)); }
     angles = anglesPts(P);
     const tot = segments.reduce((a, b) => a + b, 0);
-    if (fin.long && tot) segments = segments.map(x => x * fin.long / tot);   // longueur finale : mêmes proportions que le plan
+    const cible = fin.long || (tag.long != null ? tag.long : 0);
+    if (cible && tot) segments = segments.map(x => x * cible / tot);   // longueur finale ou tapée : mêmes proportions que le plan
   }
+  if (lin && !segments.length) { const Lg = fin.long || mesurePlan(t, tag, 'long'); if (Lg) segments = [Lg]; }
   const notes = [];
   if (fin.statut === 'divisee' && fin.parts && fin.parts.length) notes.push('Divisée en ' + fin.parts.length + ' : ' + fin.parts.map(fr).join(' + '));
   if (fin.cadrage) notes.push('Cadrage ' + fin.cadrage);
   if (fin.cote) notes.push('Mécanisme côté ' + fin.cote);
   if (fin.note) notes.push(fin.note);
   notes.push(fin.l != null || fin.long ? 'Mesure finale (prise sur place)' : 'Mesure du plan (à confirmer sur place)');
-  return { config: t.pb_config || null, cat: t.cat, larg, haut, segments, angles, dirs, parts: fin.statut === 'divisee' ? fin.parts : null, details: t.pb_desc || t.desc || '',
-           produit: t.desc || t.code, notes, info: o.info || { projet: '', produit: t.code + '\n' + libelle(t), no: tag.id || '' } };
+  return { config: t.pb_config || null, cat: t.cat, larg, haut, segments, angles, dirs, trace: !!(tag.poly && tag.poly.length > 1), parts: fin.statut === 'divisee' ? fin.parts : null, details: t.pb_desc || t.desc || '',
+           // (case médicale t.med retirée le 2026-11-06 : le price board fait foi)
+           produit: t.desc || t.code, notes, installation: libelleInstallation(t), info: o.info || { projet: '', produit: t.code + '\n' + libelle(t), no: tag.id || '' } };
 }
 // Nom court du produit d'un type : modèle et couleur du price board, sinon le descriptif
 function libelle(t) { const c = t.pb_config || {}, st = c.state || {}; const m = [c.modele || st.modele || c.tissuNom, c.couleur || st.couleur].filter(Boolean).join(' · '); return (m || t.desc || '').slice(0, 60); }
-return { dessiner, famille, parametres, entreeTag, mesurePlan, libelle, detailsDe };
+return { dessiner, famille, parametres, entreeTag, mesurePlan, libelle, detailsDe, INSTALLATIONS, libelleInstallation };
 })();

@@ -120,7 +120,7 @@ function sigmChoix() {
 }
 
 // ── 3 — Options ─────────────────────────────────────────
-function sigmOptions() {
+function sigmOptions(larg) {
   const a = state.sigm, o = state.options, sep = a.u === 'sep', on = 'calculatePriceSigMetre();';
   let h = '';
   if (sep) {
@@ -137,7 +137,7 @@ function sigmOptions() {
   } else {
     if (!SIGM_AMPLEURS_DECO.includes(o.sigmFin)) o.sigmFin = 'rf100';
     h += sigmSelect('sigm-fin', 'Confection', SIGM_AMPLEURS_DECO.map(sigmFinition).map(f => ({ v: f.val, l: f.label })), o.sigmFin, "state.options.sigmFin=this.value;" + on);
-    h += sigmSelect('sigm-div', 'Panneaux', SIG_DIVISIONS, o.sigmDiv || 'demi', "state.options.sigmDiv=this.value;" + on);
+    h += sigPanHtml(o, 'sigmDiv', larg, on, 'state._sigmOptCle=null;');
     const D = sigmTissus(true).sort((x, y) => x.nom.localeCompare(y.nom, 'fr'));
     h += sigmSelect('sigm-doub', 'Doublure (liste p. 11)', [{ v: '', l: 'Aucune doublure' }, ...D.map(d => ({ v: d.nom, l: sigmNomPropre(d.nom) + ' (' + d.largeur + '")' }))], o.sigmDoub || '', "state.options.sigmDoub=this.value;" + on);
     h += sigRailHtml(o, { defaut: 'AKS', plis: sigmEstPlis(o.sigmFin), on });
@@ -316,8 +316,8 @@ function calculatePriceSigMetre() {
   const haut = (parseFloat(document.getElementById('inp-haut').value) || 0) + (parseFloat(document.getElementById('frac-haut').value) || 0);
   if (!larg || !haut) { resetResult(); return; }
   show('card-options');
-  const cle = [a.t, a.u, state.options.sigmRail, state.options.sigmPose, state.options.sigmFilet, state.options.sigmFin].join('|');
-  if (state._sigmOptCle !== cle || !document.getElementById('sigm-qte')) { sigmOptions(); state._sigmOptCle = cle; }
+  const cle = [a.t, a.u, state.options.sigmRail, state.options.sigmPose, state.options.sigmFilet, state.options.sigmFin, state.options.sigmDiv, larg].join('|');
+  if (state._sigmOptCle !== cle || !document.getElementById('sigm-qte')) { sigmOptions(larg); state._sigmOptCle = cle; }
   const o = state.options, sep = a.u === 'sep';
   const alertEl = document.getElementById('alert-dim'), noteEl = document.getElementById('note-dim');
   const bloquer = msg => { alertEl.textContent = '⚠ ' + msg; alertEl.classList.add('show'); noteEl.classList.remove('show'); resetResult(); state.lastResult = null; };
@@ -332,7 +332,8 @@ function calculatePriceSigMetre() {
 
   const multi = sep ? (SIGM_AMPLEURS_SEP.find(x => x.v === o.sigmAmp) || SIGM_AMPLEURS_SEP[2]).multi : (sigmFinition(o.sigmFin) || NORM_FINITIONS[2]).multi;
   const div = sep ? 'demi' : (o.sigmDiv || 'demi');
-  const largeurs = div === 'demi' ? [larg] : [larg / 2, larg / 2];
+  if (!sep) { sigPanInfo(o, div, larg); const e = sigPanEcart(o, div, larg); if (e) return bloquer(e); }
+  const largeurs = sigPanLargeurs(o, div, larg);
   const lignes = [];
   let pdsf = 0;
   const ajout = (label, v) => { v = Math.round(v * 100) / 100; pdsf += v; lignes.push({ label, pdsf: v }); };
@@ -342,7 +343,7 @@ function calculatePriceSigMetre() {
   largeurs.forEach((l, i) => {
     const r = sigmMetrage(t, l, multi, hautTissu);
     vgTot += r.vg; inverse = r.inverse; nbLaizes += r.laizes;
-    const pan = largeurs.length > 1 ? ` — panneau ${i ? 'D' : 'G'}` : '';
+    const pan = largeurs.length > 2 ? ` — panneau ${i + 1} (${sigPanFmt(largeurs[i])})` : largeurs.length > 1 ? ` — panneau ${i ? 'D' : 'G'}${div === 'paire-dc' ? ' (' + sigPanFmt(largeurs[i]) + ')' : ''}` : '';
     ajout(`Tissu ${t.nom}${pan} : ${r.vg} vg (≈ ${r.m} m)${r.inverse ? ' — tissu inversé' : ` — ${r.laizes} laize(s), confection incluse`}`, r.vg * t.pdsf);
   });
   if (inverse) {
@@ -398,7 +399,7 @@ function calculatePriceSigMetre() {
     'Dimensions : ' + sigmPoMm(larg) + ' × ' + sigmPoMm(haut) + (sep ? ` (hauteur plafond/rail au sol ; tissu ${sigmPoMm(hautFini)})` : ''),
     'Confection : ' + ampTxt + ` — ${vgTot} vg (≈ ${Math.round(vgTot * 0.9144 * 100) / 100} m)${inverse ? ', tissu inversé' : ''}`,
   ];
-  if (!sep) resume.push('Panneaux : ' + (SIG_DIVISIONS.find(d => d.v === div) || SIG_DIVISIONS[0]).l, 'Doublure : ' + (doubTxt || 'Aucune'));
+  if (!sep) resume.push('Panneaux : ' + sigPanTexte(o, div, larg), 'Doublure : ' + (doubTxt || 'Aucune'));
   if (sep) {
     resume.push(`Bas du tissu à ${sigmPoMm(sol)} du sol`);
     resume.push(filet.h ? `Filet ${filet.h}" en haut — ${o.sigmTrous || SIGM_FILET_TROUS[0]}` : 'Sans filet');
